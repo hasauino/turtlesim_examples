@@ -5,7 +5,7 @@ Examples that make turtlesim do navigation: draw a map, and give the turtle a fa
 | Branch | ROS version |
 |---|---|
 | `main`, `lyrical` | ROS 2 Lyrical |
-| `master` | ROS 1 Kinetic |
+| `kinetic` | ROS 1 Kinetic |
 
 ## Install
 
