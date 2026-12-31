@@ -1,68 +1,63 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
+"""A laser scanner: measures the distance from the turtle to the walls of the map."""
 
-import rospy
-from utils import Turtle
-from utils import World
-from math import cos, sin
+from math import cos, inf, sin
+
 from sensor_msgs.msg import LaserScan
-from time import time
-
-rospy.init_node('laser_node')
+from utils import every, OCCUPIED, ros_node, Turtle, World
 
 
-pub = rospy.Publisher('scan', LaserScan, queue_size=10)
+def measure(world, x, y, angle, range_min, range_max, increment):
+    """Return the distance to the first wall in a direction, or infinity if there is none."""
+    dx, dy = cos(angle), sin(angle)
+    distance = range_min
+    while distance <= range_max:
+        if world.check(x + distance * dx, y + distance * dy) == OCCUPIED:
+            return distance
+        distance += increment
+    return inf
 
 
-name = rospy.get_param('~turtle_name', default='turtle1')
-map_tc = rospy.get_param('~map_topic', default='/map')
-range_max = rospy.get_param('~range_max', default=3.0)
-range_min = rospy.get_param('~range_min', default=0.0)
-angle_min = rospy.get_param('~angle_min', default=-1.5)
-angle_max = rospy.get_param('~angle_max', default=1.5)
-frame_id = rospy.get_param('~frame_id', default='base_link')
-linear_increment = rospy.get_param('~linear_increment', default=0.1)
-angle_increment = rospy.get_param('~angle_increment', default=0.01)
-freq = rospy.get_param('~rate', default=100)
-rate = rospy.Rate(freq)
+def main():
+    """Publish the scans."""
+    with ros_node('fake_laser') as node:
+        name = node.declare_parameter('turtle_name', 'turtle1').value
+        map_topic = node.declare_parameter('map_topic', 'map').value
+        range_max = node.declare_parameter('range_max', 3.0).value
+        range_min = node.declare_parameter('range_min', 0.0).value
+        angle_min = node.declare_parameter('angle_min', -1.5).value
+        angle_max = node.declare_parameter('angle_max', 1.5).value
+        frame_id = node.declare_parameter('frame_id', 'base_link').value
+        linear_increment = node.declare_parameter('linear_increment', 0.1).value
+        angle_increment = node.declare_parameter('angle_increment', 0.01).value
+        frequency = node.declare_parameter('rate', 20.0).value
+
+        pub = node.create_publisher(LaserScan, 'scan', 10)
+        world = World(node, map_topic)
+        turtle = Turtle(node, name)
+
+        no_rays = round((angle_max - angle_min) / angle_increment) + 1
+        msg = LaserScan()
+        msg.header.frame_id = frame_id
+        msg.angle_min = angle_min
+        msg.angle_max = angle_min + (no_rays - 1) * angle_increment
+        msg.angle_increment = angle_increment
+        msg.range_min = range_min
+        msg.range_max = range_max
+        msg.scan_time = 1.0 / frequency
+
+        for _ in every(1.0 / frequency):
+            (x,), (y,), (heading,) = turtle.get_pose()
+            msg.header.stamp = node.get_clock().now().to_msg()
+            msg.ranges = [
+                measure(world, x, y, heading + angle_min + i * angle_increment,
+                        range_min, range_max, linear_increment)
+                for i in range(no_rays)]
+            pub.publish(msg)
+
+            if world.check(x, y) == OCCUPIED:
+                node.get_logger().warning('turtle crashed into wall', throttle_duration_sec=1.0)
 
 
-world = World(map_topic=map_tc)
-turtle1 = Turtle(name)
-
-
-msg = LaserScan()
-msg.angle_min = angle_min
-msg.angle_max = angle_max
-msg.angle_increment = angle_increment
-msg.range_max = range_max
-msg.range_min = range_min
-msg.time_increment = 0.001
-msg.range_min = range_min
-msg.header.frame_id = frame_id
-start = time()
-while not rospy.is_shutdown():
-    scan_time = time()-start
-    start = time()
-    ranges = []
-    theta = angle_min
-    while theta <= angle_max:
-        distance = range_min
-        while distance <= range_max:
-            x = turtle1.get_pose()[0][0] + distance*cos(theta+turtle1.get_pose()[2][0])
-            y = turtle1.get_pose()[1][0] + distance*sin(theta+turtle1.get_pose()[2][0])
-            if world.check(x,y) == 100:
-                break
-            distance += linear_increment
-        ranges.append(distance)
-        theta += angle_increment
-    msg.ranges = ranges
-    msg.header.stamp = rospy.Time.now()
-    msg.header.seq += msg.header.seq
-    msg.scan_time = scan_time
-    pub.publish(msg)
-
-    if world.check(turtle1.get_pose()[0][0],turtle1.get_pose()[1][0]) == 100:
-        rospy.logwarn("turtle crashed into wall")
-    rate.sleep()
-
-    
+if __name__ == '__main__':
+    main()
